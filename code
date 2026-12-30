@@ -1,0 +1,469 @@
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <ctype.h>
+
+struct Student {
+    char regNo[20], name[40], password[20];
+};
+
+struct Item {
+    int id;
+    char type[8], name[40], category[25], location[30];
+    char description[80], regNo[20], status[10];
+};
+
+struct Student st[100];
+struct Item it[200];
+
+int ns = 0, ni = 0;
+
+/* Read text input */
+void readText(const char *prompt, char *s, int size) {
+    int c;
+
+    do {
+        printf("%s", prompt);
+
+        if (!fgets(s, size, stdin))
+            exit(0);
+
+        if (!strchr(s, '\n'))
+            while ((c = getchar()) != '\n' && c != EOF);
+
+        s[strcspn(s, "\n")] = '\0';
+
+    } while (s[0] == '\0');
+}
+
+/* Read menu choice */
+int readChoice(const char *prompt) {
+    char s[10];
+    readText(prompt, s, sizeof(s));
+    return atoi(s);
+}
+
+/* File handling */
+int load(const char *file, void *data, size_t size, int max) {
+    FILE *fp = fopen(file, "rb");
+    int n = 0;
+
+    if (fp) {
+        n = (int)fread(data, size, max, fp);
+        fclose(fp);
+    }
+
+    return n;
+}
+
+void save(const char *file, const void *data, size_t size, int n) {
+    FILE *fp = fopen(file, "wb");
+
+    if (!fp) {
+        printf("Cannot save records.\n");
+        return;
+    }
+
+    fwrite(data, size, n, fp);
+    fclose(fp);
+}
+
+/* Matching functions */
+int contains(const char *text, const char *key) {
+    char a[100], b[100];
+    int i;
+
+    for (i = 0; i < 99 && text[i]; i++)
+        a[i] = (char)tolower((unsigned char)text[i]);
+    a[i] = '\0';
+
+    for (i = 0; i < 99 && key[i]; i++)
+        b[i] = (char)tolower((unsigned char)key[i]);
+    b[i] = '\0';
+
+    return strstr(a, b) != NULL;
+}
+
+int similar(const char *a, const char *b) {
+    return contains(a, b) || contains(b, a);
+}
+
+int commonWord(const char *a, const char *b) {
+    char copy[80], *w;
+
+    strcpy(copy, a);
+
+    for (w = strtok(copy, " ,."); w;
+         w = strtok(NULL, " ,.")) {
+
+        if (strlen(w) >= 3 &&
+            !contains("the and with near", w) &&
+            contains(b, w))
+            return 1;
+    }
+
+    return 0;
+}
+
+int matchScore(const struct Item *a, const struct Item *b) {
+    return 40 * similar(a->name, b->name)
+         + 20 * similar(a->category, b->category)
+         + 20 * similar(a->location, b->location)
+         + 20 * commonWord(a->description, b->description);
+}
+
+/* Display item details */
+void printItem(const struct Item *p) {
+    printf("\n  Item ID     : %d (%s)\n"
+           "  Name        : %s\n"
+           "  Category    : %s\n"
+           "  Location    : %s\n"
+           "  Description : %s\n"
+           "  Reported by : %s\n"
+           "  Status      : %s\n",
+           p->id, p->type, p->name, p->category,
+           p->location, p->description,
+           p->regNo, p->status);
+}
+
+/* Student functions */
+int findStudent(const char *regNo) {
+    int i;
+
+    for (i = 0; i < ns; i++)
+        if (strcmp(st[i].regNo, regNo) == 0)
+            return i;
+
+    return -1;
+}
+
+void registerStudent(void) {
+    struct Student s = {0};
+
+    if (ns == 100) {
+        printf("Student limit reached.\n");
+        return;
+    }
+
+    printf("\n--- Student Registration ---\n");
+
+    readText("Register number : ", s.regNo, sizeof(s.regNo));
+
+    if (findStudent(s.regNo) >= 0) {
+        printf("This register number already exists.\n");
+        return;
+    }
+
+    readText("Name            : ", s.name, sizeof(s.name));
+    readText("Password        : ", s.password, sizeof(s.password));
+
+    st[ns++] = s;
+
+    save("students.dat", st, sizeof(st[0]), ns);
+
+    printf("Registration successful!\n");
+}
+
+void reportItem(const char *regNo, const char *type) {
+    struct Item x = {0};
+
+    if (ni == 200) {
+        printf("Item limit reached.\n");
+        return;
+    }
+
+    printf("\n--- Report %s Item ---\n", type);
+
+    x.id = 101 + ni;
+    strcpy(x.type, type);
+    strcpy(x.regNo, regNo);
+    strcpy(x.status, "Pending");
+
+    readText("Item name   : ", x.name, sizeof(x.name));
+    readText("Category    : ", x.category, sizeof(x.category));
+    readText("Location    : ", x.location, sizeof(x.location));
+    readText("Description : ", x.description, sizeof(x.description));
+
+    it[ni++] = x;
+
+    save("items.dat", it, sizeof(it[0]), ni);
+
+    printf("Report saved. Item ID = %d (waiting for approval)\n",
+           x.id);
+}
+
+void searchItems(void) {
+    char key[40];
+    int i, found = 0;
+
+    printf("\n--- Search Verified Items ---\n");
+
+    readText("Enter name, category or location: ",
+             key, sizeof(key));
+
+    for (i = 0; i < ni; i++) {
+
+        if (!strcmp(it[i].status, "Approved") &&
+            (contains(it[i].name, key) ||
+             contains(it[i].category, key) ||
+             contains(it[i].location, key))) {
+
+            printItem(&it[i]);
+            found++;
+        }
+    }
+
+    printf("\n%d verified item(s) found.\n", found);
+}
+
+void findMatches(const char *regNo) {
+    int i, j, score, found = 0;
+
+    printf("\n--- Possible Matches ---\n");
+
+    for (i = 0; i < ni; i++) {
+
+        for (j = 0; j < ni; j++) {
+
+            if (strcmp(it[i].regNo, regNo) ||
+                !strcmp(it[i].type, it[j].type) ||
+                strcmp(it[i].status, "Approved") ||
+                strcmp(it[j].status, "Approved"))
+                continue;
+
+            score = matchScore(&it[i], &it[j]);
+
+            if (score >= 60) {
+
+                printf("\nYour %s item #%d matches "
+                       "%s item #%d (score %d%%)",
+                       it[i].type, it[i].id,
+                       it[j].type, it[j].id, score);
+
+                printItem(&it[j]);
+                found++;
+            }
+        }
+    }
+
+    if (!found)
+        printf("No matches found yet.\n");
+}
+
+/* Display reports */
+void listReports(const char *regNo) {
+    int i, count = 0;
+
+    printf("\n--- %s ---\n",
+           regNo ? "My Report History" : "All Reports");
+
+    printf("%-5s %-6s %-20s %-10s %s\n",
+           "ID", "Type", "Item", "Reg No", "Status");
+
+    for (i = 0; i < ni; i++) {
+
+        if (!regNo || !strcmp(it[i].regNo, regNo)) {
+
+            printf("%-5d %-6s %-20.20s %-10s %s\n",
+                   it[i].id, it[i].type,
+                   it[i].name, it[i].regNo,
+                   it[i].status);
+
+            count++;
+        }
+    }
+
+    printf("Total reports: %d\n", count);
+}
+
+/* Student login */
+void studentLogin(void) {
+    char regNo[20], pass[20];
+    int i, ch;
+
+    printf("\n--- Student Login ---\n");
+
+    readText("Register number : ", regNo, sizeof(regNo));
+    readText("Password        : ", pass, sizeof(pass));
+
+    i = findStudent(regNo);
+
+    if (i < 0 || strcmp(st[i].password, pass)) {
+        printf("Invalid register number or password.\n");
+        return;
+    }
+
+    do {
+        printf("\n===== STUDENT MENU (%s) =====\n"
+               "1. Report lost item\n"
+               "2. Report found item\n"
+               "3. Search verified items\n"
+               "4. View possible matches\n"
+               "5. My history and status\n"
+               "6. Logout\n",
+               st[i].name);
+
+        ch = readChoice("Enter choice: ");
+
+        switch (ch) {
+
+        case 1:
+            reportItem(regNo, "Lost");
+            break;
+
+        case 2:
+            reportItem(regNo, "Found");
+            break;
+
+        case 3:
+            searchItems();
+            break;
+
+        case 4:
+            findMatches(regNo);
+            break;
+
+        case 5:
+            listReports(regNo);
+            break;
+
+        case 6:
+            printf("Logged out.\n");
+            break;
+
+        default:
+            printf("Invalid choice.\n");
+        }
+
+    } while (ch != 6);
+}
+
+/* Administrator functions */
+void verifyReports(void) {
+    int i, ch, pending = 0;
+
+    printf("\n--- Pending Reports ---\n");
+
+    for (i = 0; i < ni; i++) {
+
+        if (strcmp(it[i].status, "Pending"))
+            continue;
+
+        pending++;
+
+        printItem(&it[i]);
+
+        ch = readChoice("1.Approve  2.Reject  3.Skip : ");
+
+        if (ch == 1)
+            strcpy(it[i].status, "Approved");
+
+        else if (ch == 2)
+            strcpy(it[i].status, "Rejected");
+
+        if (ch == 1 || ch == 2)
+            printf("Item %d is now %s.\n",
+                   it[i].id, it[i].status);
+
+        save("items.dat", it, sizeof(it[0]), ni);
+    }
+
+    if (!pending)
+        printf("There are no pending reports.\n");
+}
+
+void adminLogin(void) {
+    char user[20], pass[20];
+    int ch;
+
+    printf("\n--- Administrator Login ---\n");
+
+    readText("Username : ", user, sizeof(user));
+    readText("Password : ", pass, sizeof(pass));
+
+    if (strcmp(user, "admin") ||
+        strcmp(pass, "admin123")) {
+
+        printf("Invalid administrator credentials.\n");
+        return;
+    }
+
+    do {
+        printf("\n===== ADMIN MENU =====\n"
+               "1. Verify pending reports\n"
+               "2. View all reports\n"
+               "3. Search verified items\n"
+               "4. Logout\n");
+
+        ch = readChoice("Enter choice: ");
+
+        switch (ch) {
+
+        case 1:
+            verifyReports();
+            break;
+
+        case 2:
+            listReports(NULL);
+            break;
+
+        case 3:
+            searchItems();
+            break;
+
+        case 4:
+            printf("Logged out.\n");
+            break;
+
+        default:
+            printf("Invalid choice.\n");
+        }
+
+    } while (ch != 4);
+}
+
+/* Main function */
+int main(void) {
+    int ch;
+
+    ns = load("students.dat", st, sizeof(st[0]), 100);
+    ni = load("items.dat", it, sizeof(it[0]), 200);
+
+    do {
+        printf("\n=========================================\n"
+               "   CampusFind - Lost & Found System\n"
+               "=========================================\n"
+               "1. Student registration\n"
+               "2. Student login\n"
+               "3. Administrator login\n"
+               "4. Exit\n");
+
+        ch = readChoice("Enter choice: ");
+
+        switch (ch) {
+
+        case 1:
+            registerStudent();
+            break;
+
+        case 2:
+            studentLogin();
+            break;
+
+        case 3:
+            adminLogin();
+            break;
+
+        case 4:
+            printf("Thank you for using CampusFind!\n");
+            break;
+
+        default:
+            printf("Invalid choice.\n");
+        }
+
+    } while (ch != 4);
+
+    return 0;
+}
